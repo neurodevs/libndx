@@ -49,6 +49,11 @@ static BleProviderFactory g_ble_provider_factory = []() {
     return ndx::create_ble_provider();
 };
 
+template <typename Backend>
+static void release_without_blocking_caller(std::shared_ptr<Backend> backend) {
+    std::thread([backend = std::move(backend)]() mutable { backend.reset(); }).detach();
+}
+
 static void release_stopped_ble_gatt_backend(ndx::BleGattBackend* backend) {
     std::shared_ptr<ndx::BleGattBackend> released;
     {
@@ -58,7 +63,7 @@ static void release_stopped_ble_gatt_backend(ndx::BleGattBackend* backend) {
         released = std::move(it->second);
         g_stopped_ble_gatt_backends.erase(it);
     }
-    std::thread([released = std::move(released)]() mutable { released.reset(); }).detach();
+    release_without_blocking_caller(std::move(released));
 }
 
 std::shared_ptr<ndx::BleGattBackend> get_ble_gatt_backend(const std::string& device_uuid) {
@@ -330,6 +335,7 @@ extern "C" char* stop_ble_observer_backend(const char* device_uuid) {
         
         backend->stop();
         g_ble_observer_backends.erase(device_uuid);
+        release_without_blocking_caller(std::move(backend));
 
         return to_ffi_result({{"status", 200}});
     });

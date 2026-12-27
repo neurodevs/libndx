@@ -1,5 +1,6 @@
 #include <catch2/catch_all.hpp>
 #include <nlohmann/json.hpp>
+#include <atomic>
 #include <chrono>
 #include <functional>
 #include <mutex>
@@ -40,6 +41,7 @@ struct AlwaysOnBleProvider : ndx::BleProvider {
   }
   void stop_advertisement_listen() override {}
   void simulate_advertisement(const ndx::Advertisement& a) {
+    std::lock_guard<std::mutex> lock(callback_mutex);
     if (on_advertisement) on_advertisement(a);
   }
   bool discover_ble_uuid_called = false;
@@ -776,6 +778,40 @@ TEST_CASE_METHOD(BleObserverFfiFixture, "stop_ble_observer_backend calls stop on
   stop();
 
   REQUIRE_FALSE(backend->is_running());
+}
+
+TEST_CASE_METHOD(BleObserverFfiFixture, "stop_ble_observer_backend returns while an advertisement is still waiting for the caller's thread") {
+  static std::atomic<bool> is_delivering;
+  static std::atomic<bool> is_caller_free;
+  static std::atomic<bool> was_caller_freed_in_time;
+  is_delivering = false;
+  is_caller_free = false;
+  was_caller_freed_in_time = false;
+
+  create_and_parse(valid_uuid);
+  start_ble_observer_backend(valid_uuid.c_str(), [](const char*) {
+    is_delivering = true;
+    was_caller_freed_in_time = eventually([] { return is_caller_free.load(); });
+  });
+  std::thread bluetooth([&, observed = provider] { observed->simulate_advertisement(fake_advertisement()); });
+  bool did_deliver = eventually([] { return is_delivering.load(); });
+
+  auto json = stop();
+  is_caller_free = true;
+  bluetooth.join();
+
+  REQUIRE(did_deliver);
+  REQUIRE(json["status"] == 200);
+  REQUIRE(was_caller_freed_in_time);
+}
+
+TEST_CASE_METHOD(BleObserverFfiFixture, "stop_ble_observer_backend releases the backend") {
+  create_and_parse(valid_uuid);
+  std::weak_ptr<ndx::BleObserverBackend> backend = get_ble_observer_backend(valid_uuid);
+  start();
+  stop();
+
+  REQUIRE(eventually([&] { return backend.expired(); }));
 }
 
 TEST_CASE_METHOD(BleObserverFfiFixture, "stop_ble_observer_backend returns 400 if backend not found") {
