@@ -54,6 +54,10 @@ static void release_without_blocking_caller(std::shared_ptr<Backend> backend) {
     std::thread([backend = std::move(backend)]() mutable { backend.reset(); }).detach();
 }
 
+static void close_without_blocking_caller(std::shared_ptr<ndx::UsbBackend> backend) {
+    std::thread([backend = std::move(backend)] { backend->close(); }).detach();
+}
+
 static void release_stopped_ble_gatt_backend(ndx::BleGattBackend* backend) {
     std::shared_ptr<ndx::BleGattBackend> released;
     {
@@ -418,8 +422,14 @@ extern "C" char* write_usb_backend(const char* serial_number, const char* value)
 
 extern "C" char* stop_usb_backend(const char* serial_number) {
     return try_to_run([&] {
+        auto backend = get_usb_backend(serial_number);
         auto result = stop_backend(serial_number, get_usb_backend);
-        g_usb_backends.erase(serial_number);
+
+        if (backend) {
+            g_usb_backends.erase(serial_number);
+            close_without_blocking_caller(std::move(backend));
+        }
+
         return result;
     });
 }

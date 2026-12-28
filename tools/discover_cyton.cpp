@@ -124,5 +124,6 @@ int main() {
 
   printf("\n→ Disconnecting...\n");
   backend.stop();
+  backend.close();
   return 0;
 }

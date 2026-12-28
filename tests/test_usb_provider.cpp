@@ -1,5 +1,6 @@
 #include <catch2/catch_all.hpp>
 #include <lsl_c.h>
+#include <atomic>
 #include <cerrno>
 #include <chrono>
 #include <cstdlib>
@@ -322,6 +323,34 @@ TEST_CASE("UsbProvider connect delivers incoming bytes via on_data") {
   REQUIRE(std::string(received.begin(), received.end()) == sent);
 
   provider->disconnect();
+}
+
+TEST_CASE("UsbProvider delivers nothing more after stop_reading") {
+  RestoreUsbProviderSyscalls restore;
+  Pty pty;
+
+  ndx::UsbProviderSyscalls::open = [&](const char*, int flags) {
+    return ::open(pty.slave_path, flags);
+  };
+
+  auto provider = ndx::create_usb_provider();
+  std::atomic<int> num_delivered{0};
+  provider->connect("ABCD1234", [&](const ndx::Packet&) { ++num_delivered; }, nullptr);
+  DisconnectGuard guard{provider.get()};
+
+  auto send_byte = [&] {
+    REQUIRE(::write(pty.master_fd, "x", 1) == 1);
+    std::this_thread::sleep_for(std::chrono::milliseconds(50));
+  };
+
+  send_byte();
+  const int num_before = num_delivered;
+  provider->stop_reading();
+  std::this_thread::sleep_for(std::chrono::milliseconds(20));
+  send_byte();
+
+  REQUIRE(num_before == 1);
+  REQUIRE(num_delivered == 1);
 }
 
 TEST_CASE("UsbProvider connect throttles its read loop with a 1ms sleep") {

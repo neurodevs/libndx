@@ -25,6 +25,9 @@ struct FakeUsbProvider : ndx::UsbProvider {
 
   void disconnect() override { disconnect_called = true; }
 
+  bool stop_reading_called = false;
+  void stop_reading() override { stop_reading_called = true; }
+
   speed_t configured_baud_rate = 0;
   bool configured_rts_cts = false;
   void configure_port(speed_t baud_rate, bool uses_rts_cts) override {
@@ -99,6 +102,20 @@ TEST_CASE_METHOD(UsbBackendFixture, "UsbBackend stop sets is_running to false") 
   start();
   stop();
   REQUIRE_FALSE(backend.is_running());
+}
+
+TEST_CASE_METHOD(UsbBackendFixture, "UsbBackend stop stops reading without waiting for the provider to disconnect") {
+  start();
+  stop();
+  REQUIRE(provider->stop_reading_called);
+  REQUIRE_FALSE(provider->disconnect_called);
+}
+
+TEST_CASE_METHOD(UsbBackendFixture, "UsbBackend close disconnects the provider") {
+  start();
+  stop();
+  backend.close();
+  REQUIRE(provider->disconnect_called);
 }
 
 TEST_CASE_METHOD(UsbBackendFixture, "UsbBackend start throws if already running") {

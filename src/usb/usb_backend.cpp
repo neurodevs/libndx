@@ -13,6 +13,10 @@ void UsbBackend::start(OnDataCallback on_data, OnConnectedCallback on_connected,
 
 void UsbBackend::stop() {
   AcquisitionBackend::stop();
+  provider_->stop_reading();
+}
+
+void UsbBackend::close() {
   provider_->disconnect();
 }
 

@@ -80,8 +80,12 @@ public:
     uses_rts_cts_ = uses_rts_cts;
   }
 
-  void disconnect() override {
+  void stop_reading() override {
     running_ = false;
+  }
+
+  void disconnect() override {
+    stop_reading();
     if (read_thread_.joinable()) read_thread_.join();
     if (fd_ >= 0) {
       UsbProviderSyscalls::close(fd_);

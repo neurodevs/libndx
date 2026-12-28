@@ -1,5 +1,9 @@
 #include <catch2/catch_all.hpp>
 #include <nlohmann/json.hpp>
+#include <atomic>
+#include <chrono>
+#include <functional>
+#include <thread>
 #include <vector>
 #include "ndx/acquisition_backend.hpp"
 #include "ndx/ndx_ffi.hpp"
@@ -36,6 +40,33 @@ struct FakeUsbProvider : ndx::UsbProvider {
 };
 
 FakeUsbProvider* g_fake_usb_provider = nullptr;
+
+std::atomic<bool> g_is_delivering;
+std::atomic<bool> g_is_caller_free;
+std::atomic<bool> g_was_caller_freed_in_time;
+std::atomic<bool> g_is_port_closed;
+
+bool eventually(const std::function<bool()>& is_done) {
+  for (int checks = 0; checks < 100 && !is_done(); ++checks) {
+    std::this_thread::sleep_for(std::chrono::milliseconds(10));
+  }
+  return is_done();
+}
+
+// Delivers a packet on its own thread and joins it to disconnect, like the
+// real provider.
+struct ReadingUsbProvider : ndx::UsbProvider {
+  std::thread read_thread;
+
+  void connect(const std::string&, ndx::OnDataCallback on_data, ndx::OnConnectedCallback, int) override {
+    read_thread = std::thread([on_data = std::move(on_data)] { on_data({{1}, 0.0}); });
+  }
+  void disconnect() override {
+    if (read_thread.joinable()) read_thread.join();
+    g_is_port_closed = true;
+  }
+  bool write(const uint8_t*, size_t) override { return true; }
+};
 
 std::vector<uint8_t> g_received_data;
 double g_received_timestamp = -1;
@@ -260,6 +291,31 @@ TEST_CASE_METHOD(ValidUsbFixture, "create_usb_backend returns ok again after sto
     UsbFfiFixture::stop();
     auto json = create_and_parse("{\"serial_number\":\"ABCD1234\"}");
     REQUIRE(json["status"] == 200);
+}
+
+TEST_CASE_METHOD(UsbFfiFixture, "stop_usb_backend returns while a packet is still waiting for the caller's thread, then closes the port") {
+    g_is_delivering = false;
+    g_is_caller_free = false;
+    g_was_caller_freed_in_time = false;
+    g_is_port_closed = false;
+    set_usb_factory([](const std::string& serial_number) {
+      return std::make_shared<ndx::UsbBackend>(serial_number, std::make_unique<ReadingUsbProvider>());
+    });
+    create_and_parse("{\"serial_number\":\"ABCD1234\"}");
+    start_usb_backend(valid_serial.c_str(), [](const uint8_t*, size_t, double) {
+      g_is_delivering = true;
+      g_was_caller_freed_in_time = eventually([] { return g_is_caller_free.load(); });
+    });
+    bool did_deliver = eventually([] { return g_is_delivering.load(); });
+
+    auto json = stop();
+    g_is_caller_free = true;
+    bool did_close = eventually([] { return g_is_port_closed.load(); });
+
+    REQUIRE(did_deliver);
+    REQUIRE(json["status"] == 200);
+    REQUIRE(g_was_caller_freed_in_time);
+    REQUIRE(did_close);
 }
 
 TEST_CASE_METHOD(ValidUsbFixture, "start_usb_backend returns 500 when the port cannot be opened") {

@@ -19,6 +19,10 @@ public:
                        OnDataCallback on_data,
                        OnConnectedCallback on_connected,
                        int wait_after_connect_ms = 0) = 0;
+  // Returns at once, though a packet already being delivered may still arrive.
+  virtual void stop_reading() {}
+  // Waits for a packet being delivered, so must not run on a thread that the
+  // delivery itself waits for.
   virtual void disconnect() = 0;
   virtual bool write(const uint8_t* data, size_t len) = 0;
   virtual void configure_port(speed_t baud_rate, bool uses_rts_cts) {}
