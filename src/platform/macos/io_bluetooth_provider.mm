@@ -129,15 +129,15 @@ public:
   bool write(const uint8_t* data, size_t len) override {
     if (!running_ || !run_loop_) return false;
 
-    std::vector<uint8_t> bytes(data, data + len);
-    std::vector<uint8_t>* bytes_ptr = &bytes;
+    // The block copies the bytes, since it may run after this has timed out.
+    const std::vector<uint8_t> bytes(data, data + len);
 
     __block IOReturn result = kIOReturnNotOpen;
     dispatch_semaphore_t done = dispatch_semaphore_create(0);
 
     CFRunLoopPerformBlock(run_loop_, kCFRunLoopDefaultMode, ^{
       if (channel_) {
-        result = [channel_ writeSync:bytes_ptr->data() length:static_cast<UInt16>(bytes_ptr->size())];
+        result = [channel_ writeSync:const_cast<uint8_t*>(bytes.data()) length:static_cast<UInt16>(bytes.size())];
       }
       dispatch_semaphore_signal(done);
     });
