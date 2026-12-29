@@ -148,6 +148,11 @@ struct BleFfiFixture {
     return nlohmann::json::parse(result);
   }
 
+  nlohmann::json write_bytes(const std::vector<uint8_t>& bytes) {
+    const char* result = write_ble_gatt_char_bytes(valid_uuid.c_str(), "char-uuid", bytes.data(), bytes.size());
+    return nlohmann::json::parse(result);
+  }
+
   nlohmann::json stop() {
     const char* result = stop_ble_gatt_backend(valid_uuid.c_str());
     return nlohmann::json::parse(result);
@@ -407,6 +412,30 @@ TEST_CASE_METHOD(BleFfiFixture, "write_ble_gatt_char returns 500 on unexpected t
   set_throwing_factory();
   create_and_parse("XXXXXXXX-XXXX-XXXX-XXXX-XXXXXXXXXXXX");
   auto json = BleFfiFixture::write();
+  REQUIRE(json["status"] == 500);
+  REQUIRE(json["error"].get<std::string>().find("internal server error") != std::string::npos);
+}
+
+TEST_CASE_METHOD(ValidBleFixture, "write_ble_gatt_char_bytes returns ok") {
+  REQUIRE(write_bytes({0x02})["status"] == 200);
+}
+
+TEST_CASE_METHOD(ValidBleFixture, "write_ble_gatt_char_bytes forwards exactly the bytes passed, including zeros") {
+  write_bytes({0x02, 0x00, 0x00, 0x01, 0x82, 0x00});
+  REQUIRE(provider->last_write_char_uuid == "char-uuid");
+  REQUIRE(provider->last_write_data == std::vector<uint8_t>{0x02, 0x00, 0x00, 0x01, 0x82, 0x00});
+}
+
+TEST_CASE_METHOD(BleFfiFixture, "write_ble_gatt_char_bytes returns 400 if backend not found") {
+  auto json = write_bytes({0x02});
+  REQUIRE(json["status"] == 400);
+  REQUIRE(json["error"] == "backend not found");
+}
+
+TEST_CASE_METHOD(BleFfiFixture, "write_ble_gatt_char_bytes returns 500 on unexpected throw") {
+  set_throwing_factory();
+  create_and_parse(valid_uuid);
+  auto json = write_bytes({0x02});
   REQUIRE(json["status"] == 500);
   REQUIRE(json["error"].get<std::string>().find("internal server error") != std::string::npos);
 }

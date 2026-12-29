@@ -24,17 +24,23 @@
 
 @interface FakePeripheral : NSObject
 @property (nonatomic, strong) NSMutableArray<NSString*>* notifiedUuids;
+@property (nonatomic, strong) NSMutableArray<NSNumber*>* writeTypes;
 @end
 
 @implementation FakePeripheral
 - (instancetype)init {
   self = [super init];
   _notifiedUuids = [NSMutableArray array];
+  _writeTypes = [NSMutableArray array];
   return self;
 }
 
 - (void)setNotifyValue:(BOOL)enabled forCharacteristic:(FakeCharacteristic*)characteristic {
   if (enabled) [self.notifiedUuids addObject:characteristic.UUID.UUIDString];
+}
+
+- (void)writeValue:(NSData*)data forCharacteristic:(FakeCharacteristic*)characteristic type:(CBCharacteristicWriteType)type {
+  [self.writeTypes addObject:@(type)];
 }
 @end
 
@@ -42,6 +48,7 @@ namespace {
 
 const std::string HEART_RATE = "2A37";
 const std::string PRIVATE_CHAR = "FB005C51-02E7-F387-1CAD-8ACD2D8DF0C8";
+const std::string CONTROL_POINT = "FB005C81-02E7-F387-1CAD-8ACD2D8DF0C8";
 const std::string WRITE_ONLY = "FB005C53-02E7-F387-1CAD-8ACD2D8DF0C8";
 
 class SpyCoreBluetoothProvider : public ndx::CoreBluetoothProvider {
@@ -58,7 +65,8 @@ public:
     service.characteristics = @[
       make_characteristic(HEART_RATE, CBCharacteristicPropertyNotify),
       make_characteristic(PRIVATE_CHAR, CBCharacteristicPropertyNotify),
-      make_characteristic(WRITE_ONLY, CBCharacteristicPropertyWrite),
+      make_characteristic(CONTROL_POINT, CBCharacteristicPropertyWrite | CBCharacteristicPropertyIndicate),
+      make_characteristic(WRITE_ONLY, CBCharacteristicPropertyWrite | CBCharacteristicPropertyWriteWithoutResponse),
     ];
     run_on_ble_queue(^{
       onDiscoveredCharacteristics((CBPeripheral*)(id)peripheral, (CBService*)(id)service);
@@ -75,6 +83,12 @@ public:
     ndx::CharCallbacks callbacks;
     for (auto& uuid : uuids) callbacks.push_back({uuid, std::nullopt, [](const ndx::Packet&) {}});
     add_char_callbacks(std::move(callbacks));
+    run_on_ble_queue(^{});
+  }
+
+  void write(const std::string& uuid) {
+    const uint8_t data[] = {0x02, 0x00};
+    write_characteristic(uuid, data, sizeof(data));
     run_on_ble_queue(^{});
   }
 
@@ -145,4 +159,29 @@ TEST_CASE("CoreBluetoothProvider subscribes again once reconnected, including to
   provider.discover_characteristics(peripheral);
 
   REQUIRE(notified_uuids(peripheral) == Uuids{HEART_RATE});
+}
+
+TEST_CASE("CoreBluetoothProvider subscribes to characteristics that indicate") {
+  FakePeripheral* peripheral = [FakePeripheral new];
+  SpyCoreBluetoothProvider provider;
+
+  provider.connect_with_callbacks(peripheral, {CONTROL_POINT});
+  provider.discover_characteristics(peripheral);
+
+  REQUIRE(notified_uuids(peripheral) == Uuids{CONTROL_POINT});
+}
+
+TEST_CASE("CoreBluetoothProvider writes with a response only if the characteristic requires one") {
+  FakePeripheral* peripheral = [FakePeripheral new];
+  SpyCoreBluetoothProvider provider;
+
+  provider.connect_with_callbacks(peripheral, {});
+  provider.discover_characteristics(peripheral);
+  provider.write(CONTROL_POINT);
+  provider.write(WRITE_ONLY);
+
+  REQUIRE([peripheral.writeTypes isEqualToArray:@[
+    @(CBCharacteristicWriteWithResponse),
+    @(CBCharacteristicWriteWithoutResponse),
+  ]]);
 }

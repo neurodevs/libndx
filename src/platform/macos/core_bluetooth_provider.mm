@@ -287,7 +287,7 @@ public:
   // Only called for characteristics with a callback, since a device may drop the
   // connection on subscribing to one it protects, like the Polar H10 does.
   void subscribe(CBPeripheral* peripheral, CBCharacteristic* characteristic) {
-    if (characteristic.properties & CBCharacteristicPropertyNotify) {
+    if (characteristic.properties & (CBCharacteristicPropertyNotify | CBCharacteristicPropertyIndicate)) {
       [peripheral setNotifyValue:YES forCharacteristic:characteristic];
     }
   }
@@ -298,10 +298,11 @@ public:
     NSData* nsdata = [NSData dataWithBytes:data length:len];
     CBCharacteristic* characteristic = it->second;
     CBPeripheral* peripheral = delegate_.peripheral;
+    CBCharacteristicWriteType type = characteristic.properties & CBCharacteristicPropertyWriteWithoutResponse
+                                         ? CBCharacteristicWriteWithoutResponse
+                                         : CBCharacteristicWriteWithResponse;
     dispatch_async(ble_queue_, ^{
-      [peripheral writeValue:nsdata
-           forCharacteristic:characteristic
-                        type:CBCharacteristicWriteWithoutResponse];
+      [peripheral writeValue:nsdata forCharacteristic:characteristic type:type];
     });
   }
 

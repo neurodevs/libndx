@@ -261,6 +261,15 @@ extern "C" char* write_ble_gatt_char(const char* device_uuid, const char* char_u
     });
 }
 
+extern "C" char* write_ble_gatt_char_bytes(const char* device_uuid, const char* char_uuid, const uint8_t* data, size_t len) {
+    return try_to_run([&] {
+        auto backend = get_ble_gatt_backend(device_uuid);
+        if (!backend) return to_ffi_result(BACKEND_NOT_FOUND);
+        backend->write_characteristic(char_uuid, data, len);
+        return to_ffi_result({{"status", 200}});
+    });
+}
+
 extern "C" char* start_ble_gatt_rssi_polling(const char* device_uuid, int interval_ms, on_rssi_fn on_rssi) {
     return try_to_run([&] {
         auto backend = get_ble_gatt_backend(device_uuid);
