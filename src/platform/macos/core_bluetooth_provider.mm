@@ -166,8 +166,11 @@ public:
   void add_char_callbacks(CharCallbacks callbacks) override {
     __block auto cbs = std::move(callbacks);
     dispatch_async(ble_queue_, ^{
-      for (auto& entry : cbs)
+      for (auto& entry : cbs) {
         char_callbacks_[entry.char_uuid] = std::move(entry.on_data);
+        auto it = characteristics_.find(entry.char_uuid);
+        if (it != characteristics_.end()) subscribe(delegate_.peripheral, it->second);
+      }
     });
   }
 
@@ -276,11 +279,17 @@ public:
     for (CBCharacteristic* characteristic in service.characteristics) {
       std::string uuid = characteristic.UUID.UUIDString.UTF8String;
       characteristics_[uuid] = characteristic;
-      if (characteristic.properties & CBCharacteristicPropertyNotify) {
-        [peripheral setNotifyValue:YES forCharacteristic:characteristic];
-      }
+      if (char_callbacks_.count(uuid)) subscribe(peripheral, characteristic);
     }
     if (num_services_to_discover_ > 0 && --num_services_to_discover_ == 0) reportConnected(peripheral);
+  }
+
+  // Only called for characteristics with a callback, since a device may drop the
+  // connection on subscribing to one it protects, like the Polar H10 does.
+  void subscribe(CBPeripheral* peripheral, CBCharacteristic* characteristic) {
+    if (characteristic.properties & CBCharacteristicPropertyNotify) {
+      [peripheral setNotifyValue:YES forCharacteristic:characteristic];
+    }
   }
 
   void write_characteristic(const std::string& char_uuid, const uint8_t* data, size_t len) override {
@@ -360,7 +369,7 @@ public:
     if (on_disconnected_) on_disconnected_(intentional);
   }
 
-private:
+protected:
   NSDictionary* advertisementScanOptions() {
     if (advertisement_target_id_)
       return @{CBCentralManagerScanOptionAllowDuplicatesKey: @YES};

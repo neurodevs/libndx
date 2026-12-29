@@ -81,6 +81,12 @@ add_executable(ndx_tests
   tests/test_usb_provider.cpp
 )
 
+if(APPLE)
+  target_sources(ndx_tests PRIVATE tests/test_core_bluetooth_provider.mm)
+  set_source_files_properties(tests/test_core_bluetooth_provider.mm
+    PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
+endif()
+
 target_compile_definitions(ndx_tests PRIVATE NDX_TESTING)
 
 target_link_libraries(ndx_tests PRIVATE
